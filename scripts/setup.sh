@@ -19,11 +19,12 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(dirname "$here")"
 flatpak_app="com.usebottles.bottles"
 bottles_data="$HOME/.var/app/$flatpak_app/data/bottles/bottles"
-BOTTLE="Dji Assistant"; INSTALLER=""; SKIP_BUILD=0; SKIP_UDEV=0; SKIP_INSTALL=0
+BOTTLE="Dji Assistant"; INSTALLER=""; RUNNER=""; SKIP_BUILD=0; SKIP_UDEV=0; SKIP_INSTALL=0
 
 while [ $# -gt 0 ]; do case "$1" in
   --installer) INSTALLER="$2"; shift 2;;
   --bottle)    BOTTLE="$2"; shift 2;;
+  --runner)    RUNNER="$2"; shift 2;;
   --skip-build)   SKIP_BUILD=1; shift;;
   --skip-udev)    SKIP_UDEV=1; shift;;
   --skip-install) SKIP_INSTALL=1; shift;;
@@ -53,33 +54,48 @@ fi
 
 # 2. create the bottle -------------------------------------------------------
 if ! cli list bottles 2>/dev/null | sed -n 's/^- //p' | grep -qx "$BOTTLE"; then
-  say "creating bottle '$BOTTLE' (application, win64)"
-  cli new --bottle-name "$BOTTLE" --environment application --arch win64
+  # Pick a runner: the one given, else the first installed (Bottles needs one to exist).
+  if [ -z "$RUNNER" ]; then
+    RUNNER="$(ls "$HOME/.var/app/$flatpak_app/data/bottles/runners/" 2>/dev/null | head -1)"
+  fi
+  [ -n "$RUNNER" ] || { echo "error: no Wine runner installed in Bottles. Install one in the Bottles app, or pass --runner NAME." >&2; exit 1; }
+  say "creating bottle '$BOTTLE' (application, win64, runner $RUNNER)"
+  cli new --bottle-name "$BOTTLE" --environment application --arch win64 --runner "$RUNNER"
 else
   say "bottle '$BOTTLE' already exists"
 fi
 
+# Resolve THIS bottle's own directory (its on-disk path can differ from the display
+# name, and other bottles may hold their own copy of the app — search only here).
+bottle_dir="$(grep -rl "^Name: $BOTTLE\$" "$bottles_data"/*/bottle.yml 2>/dev/null | head -1 | xargs -r dirname)"
+[ -n "$bottle_dir" ] || { echo "error: could not locate the '$BOTTLE' bottle directory under $bottles_data." >&2; exit 1; }
+
 # 3. install DJI Assistant 2 -------------------------------------------------
-if [ "$SKIP_INSTALL" = 0 ] && [ -z "$(find "$bottles_data" -iname 'DJI Assistant 2.exe' 2>/dev/null | head -1)" ]; then
+if [ "$SKIP_INSTALL" = 0 ] && [ -z "$(find "$bottle_dir" -iname 'DJI Assistant 2.exe' 2>/dev/null | head -1)" ]; then
   [ -n "$INSTALLER" ] || { echo "error: DJI Assistant 2 is not installed in the bottle and no --installer was given." >&2;
     echo "       download the installer from DJI and pass it: --installer '/path/to/...exe' (or .zip)" >&2; exit 1; }
   [ -e "$INSTALLER" ] || { echo "error: installer not found: $INSTALLER" >&2; exit 1; }
-  # Accept a .zip containing the .exe
+  # The Bottles flatpak can only read its OWN data dir (not /tmp or your Downloads), so stage
+  # the installer inside the bottle's drive_c, run it from there, then remove it.
+  stage_dir="$bottle_dir/drive_c/dji-setup-tmp"; rm -rf "$stage_dir"; mkdir -p "$stage_dir"
   if [ "${INSTALLER##*.}" = "zip" ]; then
-    tmp="$(mktemp -d)"; unzip -q "$INSTALLER" -d "$tmp"
-    INSTALLER="$(find "$tmp" -iname '*.exe' | head -1)"
-    [ -n "$INSTALLER" ] || { echo "error: no .exe inside the zip." >&2; exit 1; }
+    command -v unzip >/dev/null || { echo "error: 'unzip' needed to open the .zip." >&2; exit 1; }
+    unzip -q "$INSTALLER" -d "$stage_dir"
+    inst="$(find "$stage_dir" -iname '*.exe' | head -1)"
+  else
+    inst="$stage_dir/$(basename "$INSTALLER")"; cp "$INSTALLER" "$inst"
   fi
+  [ -n "${inst:-}" ] || { echo "error: no installer .exe found to run." >&2; rm -rf "$stage_dir"; exit 1; }
   say "installing DJI Assistant 2 into '$BOTTLE' (Inno Setup; a wizard may open)"
   echo "   trying a silent install; if a window opens, just click through it."
-  cli run -b "$BOTTLE" -e "$INSTALLER" -- /SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || true
-  # Give it a moment, then verify
+  cli run -b "$BOTTLE" -e "$inst" -- /SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART || true
   for _ in $(seq 1 10); do
-    [ -n "$(find "$bottles_data" -iname 'DJI Assistant 2.exe' 2>/dev/null | head -1)" ] && break; sleep 2
+    [ -n "$(find "$bottle_dir" -iname 'DJI Assistant 2.exe' 2>/dev/null | head -1)" ] && break; sleep 2
   done
+  rm -rf "$stage_dir"
 fi
 
-exe="$(find "$bottles_data" -iname 'DJI Assistant 2.exe' 2>/dev/null | head -1)"
+exe="$(find "$bottle_dir" -iname 'DJI Assistant 2.exe' 2>/dev/null | head -1)"
 [ -n "$exe" ] || { echo "error: DJI Assistant 2 still not found after install. Run the installer manually in Bottles, then rerun with --skip-install." >&2; exit 1; }
 engine_dir="$(dirname "$exe")/DJIEngine"
 [ -d "$engine_dir" ] || engine_dir="$(dirname "$(find "$(dirname "$exe")" -iname 'libusb0_dji.dll' 2>/dev/null | head -1)")"

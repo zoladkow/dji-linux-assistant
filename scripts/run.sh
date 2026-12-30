@@ -26,8 +26,11 @@ cli() { flatpak run --command=bottles-cli "$flatpak_app" "$@" 2>/dev/null; }
 # Resolve the bottle name (display name Bottles knows) and the installed app exe.
 BOTTLE="${BOTTLE:-$(cli list bottles | sed -n 's/^- //p' | grep -i 'assistant' | head -1)}"
 [ -n "${BOTTLE:-}" ] || { echo "error: no Bottles bottle found. Run scripts/setup.sh first." >&2; exit 1; }
-exe="$(find "$bottles_data" -iname 'DJI Assistant 2.exe' 2>/dev/null | head -1)"
-[ -n "$exe" ] || { echo "error: 'DJI Assistant 2.exe' not found in any bottle. Run scripts/setup.sh first." >&2; exit 1; }
+# Find the app inside THIS bottle's own directory (not any other bottle's copy).
+bottle_dir="$(grep -rl "^Name: $BOTTLE\$" "$bottles_data"/*/bottle.yml 2>/dev/null | head -1 | xargs -r dirname)"
+[ -n "$bottle_dir" ] || { echo "error: bottle '$BOTTLE' not found." >&2; exit 1; }
+exe="$(find "$bottle_dir" -iname 'DJI Assistant 2.exe' 2>/dev/null | head -1)"
+[ -n "$exe" ] || { echo "error: 'DJI Assistant 2.exe' not found in bottle '$BOTTLE'. Run scripts/setup.sh first." >&2; exit 1; }
 
 port="${PORT:-47320}"
 log="$(mktemp -t djibridged.XXXXXX.log)"
