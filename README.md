@@ -15,6 +15,11 @@ bridge that makes the app actually see the device.
 > Writing device firmware carries risk. Use at your own risk — see **Safety** below.
 > No warranty (see `LICENSE`).
 
+<p align=center>
+   <img width="810" height="673" alt="image" src="https://github.com/user-attachments/assets/12806fe6-b037-4058-a994-fb029b8fc2a5" />
+</p>
+
+
 ## What it does
 
 DJI Assistant 2 is Windows/macOS-only. It talks to the goggles through a user-mode
@@ -74,7 +79,7 @@ scripts/setup.sh --skip-build --installer "/path/to/DJI Assistant 2 ....exe"
 ## Quick start
 
 ```sh
-git clone https://github.com/<you>/dji-linux-assistant
+git clone https://github.com/zoladkow/dji-linux-assistant
 cd dji-linux-assistant
 
 # build the bridge, create the bottle, install the app, swap the DLL, install udev rules
