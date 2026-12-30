@@ -1,0 +1,5 @@
+# Stop NetworkManager from fighting the manually-assigned IP on the goggles' RNDIS interface
+# (product 0020: Goggles 3 / Integra / N3). NM's DHCP attempt fails (the goggles run no DHCP
+# server) and it then tears the link down. This only opts the interface out of NM management;
+# it configures nothing itself. ATTRS (not ATTR) walks up to the parent USB device.
+SUBSYSTEM=="net", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="0020", ENV{NM_UNMANAGED}="1"

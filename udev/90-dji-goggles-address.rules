@@ -1,0 +1,5 @@
+# Give this PC 192.168.60.1/24 on the DJI goggles' USB network interface (2ca3:0020) every
+# time they connect; the goggles are 192.168.60.2 and run no DHCP server. NetworkManager
+# leaves the interface alone (71-dji-goggles-unmanaged.rules). Must sort after
+# 80-net-setup-link.rules: before it, $name is still "usb0".
+ACTION=="add", SUBSYSTEM=="net", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="0020", RUN+="/usr/sbin/ip address replace 192.168.60.1/24 dev $name", RUN+="/usr/sbin/ip link set dev $name up"

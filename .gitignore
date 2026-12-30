@@ -1,0 +1,4 @@
+bridge/out/
+*.o
+*.dll
+*.exe
