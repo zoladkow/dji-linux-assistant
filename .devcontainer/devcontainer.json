@@ -1,0 +1,12 @@
+{
+  // Dev container that carries only the toolchain to BUILD the bridge.
+  // It cannot run the app: Bottles/Wine and USB access live on your host. After the
+  // container builds bridge/out/*, run `scripts/setup.sh --skip-build` on the host.
+  "name": "dji-linux-assistant — bridge build toolchain",
+  "build": { "dockerfile": "Dockerfile" },
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "remoteUser": "builder",
+  // Build the bridge as soon as the container is created, so bridge/out/* appears on the host.
+  "postCreateCommand": "sh bridge/build.sh"
+}

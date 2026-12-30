@@ -35,10 +35,41 @@ and [`docs/how-it-works.md`](docs/how-it-works.md) for the full write-up.
 
 - Linux with **Bottles** installed as a flatpak (`flatpak install flathub com.usebottles.bottles`).
 - A build toolchain for the bridge: `gcc`, `libusb-1.0` dev headers, and
-  `i686-w64-mingw32-gcc` (32-bit MinGW-w64). Per-distro commands are in
-  [`bridge/build.sh`](bridge/build.sh). (A container/distrobox with these works too.)
+  `i686-w64-mingw32-gcc` (32-bit MinGW-w64). Per-distro install commands are in
+  [`bridge/build.sh`](bridge/build.sh) — **or** don't install anything and use the
+  [dev container](#building-the-bridge-in-a-container) below.
 - `sudo` once, to install the udev rules.
 - The **DJI Assistant 2 installer**, which you download from DJI yourself.
+
+### Building the bridge in a container
+
+If you'd rather not add the toolchain to your host (or you're on an immutable/atomic
+distro), build the bridge in the included dev container — it carries only the compilers.
+The container **only builds** `bridge/out/*`; the Bottles/Wine/USB steps must run on the
+host, so afterwards you run `setup.sh --skip-build` there.
+
+- **VS Code / GitHub Codespaces:** open the repo and “Reopen in Container”. It builds
+  `bridge/out/*` automatically on creation.
+- **Docker directly:**
+  ```sh
+  docker build -t dji-bridge-build .devcontainer
+  docker run --rm -v "$PWD":/workspace:z -w /workspace \
+    --user "$(id -u):$(id -g)" dji-bridge-build sh bridge/build.sh
+  ```
+- **Podman (rootless) directly:**
+  ```sh
+  podman build -t dji-bridge-build .devcontainer
+  podman run --rm -v "$PWD":/workspace:z -w /workspace \
+    --userns=keep-id dji-bridge-build sh bridge/build.sh
+  ```
+  (The `:z` relabels the mount for SELinux hosts; drop it if your host doesn't use
+  SELinux. Podman rootless uses `--userns=keep-id` instead of `--user` so the built
+  files are owned by you.)
+
+Then, on the host:
+```sh
+scripts/setup.sh --skip-build --installer "/path/to/DJI Assistant 2 ....exe"
+```
 
 ## Quick start
 
