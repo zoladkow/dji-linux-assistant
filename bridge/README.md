@@ -25,6 +25,7 @@ sh build.sh        # → out/djibridged, out/libusb0_dji.dll, out/shimtest.exe
 | File | What |
 |---|---|
 | `djibridged.c` | the Linux daemon: owns `2ca3:0020` via libusb-1.0, serves the shim, logs DUML traffic |
+| `duml.h`, `dumltest.c` | finds the DUML frames in what the app writes, and its test (`build.sh` runs it) |
 | `shim.c`, `shim.def` | the Wine-side `libusb0_dji.dll`: libusb-win32 ABI → TCP to the daemon |
 | `usb0dji.h` | DJI's `libusb0_dji` struct layout (device path 1024 B, handle 0x21c B) the DLL reads directly |
 | `proto.h` | the tiny request/reply protocol between the shim and the daemon |
@@ -40,7 +41,9 @@ out/djibridged --log bridge.log      # start before the app; --port N, --fake, -
 - Known DUML upgrade commands (command set 0, `0x07`–`0x0b`) are dropped unless
   `--allow-upgrade` is given. Note the **DJI Goggles N3 does not need this**: its
   firmware upgrade runs over a different DUML channel (`0x2a` bulk) that the bridge
-  passes through regardless. The flag is a best-effort guard for other products /
+  passes through. Only frame headers are checked, never the data inside a frame. The
+  whole write with such a command is dropped, and the app is told it was sent; the log
+  says `!! BLOCKED`. The block is a best-effort guard for other products /
   deliberate experiments; other upgrade paths (another command set, FTP over the
   RNDIS network interface) are not blocked.
 - `--fake` makes a loopback device for `shimtest.exe`. `SIGUSR1`/`SIGUSR2` on the

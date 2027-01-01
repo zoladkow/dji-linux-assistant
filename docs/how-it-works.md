@@ -91,14 +91,24 @@ Observed on a Goggles N3 upgraded through every step 01.00.0900 → 1000 → 110
 1500:
 
 - The app does **not** push the firmware over FTP/RNDIS as the strings suggested. It
-  uploads the package as a long stream of **DUML bulk writes, command set `0x00`,
-  command id `0x2a`** (the first frame names a `...zv300.cfg.sig` file) — i.e. through
-  the bridge. Roughly 120k–230k 2 KiB frames per image; progress is polled with
-  `0x00/0x82` (the goggles reply with a state field), status with `0x00/0x42`.
-- Consequently the bridge's optional block on upgrade control commands (set 0,
-  `0x07`–`0x0b`) is **irrelevant for the N3** — its flow never uses those commands, so
-  `--allow-upgrade` is **not needed**. (The flag remains for other products or for
-  deliberately gating experiments.)
+  uploads the package's three files (the first is a `...zv300.cfg.sig`) through the bridge
+  as **DUML file transfer, command set `0x00`, command id `0x2a`**, in frames of 998 bytes
+  that carry 980 bytes of data each: about 227,000 frames for `0900` and 247,000 for
+  `1500`. The app packs the frames back to back into USB writes of 2,048 bytes, so most
+  writes start in the middle of a frame.
+- The goggles report their progress by themselves with `0x00/0x42`, about once a second
+  after the upload. `0x00/0x82` is not a progress query: the app sends it once a second for
+  as long as it is connected, and the replies did not change during an update.
+- The flow never uses the upgrade control commands (set 0, `0x07`–`0x0b`) that the bridge
+  blocks by default, so `--allow-upgrade` is **not needed** for the N3. (The flag remains
+  for other products or for deliberately gating experiments.)
+- The first version of the bridge looked for those commands inside the firmware data too,
+  where random bytes can look like one. In one of two logged updates it dropped a write that
+  way; the goggles asked for the missing data again and the update succeeded. The bridge now
+  follows the frames from write to write and only looks at their headers. With an older
+  build, start it with `ALLOW_UPGRADE=1 scripts/run.sh`, or rebuild it.
+- Sizes, counts and timing of two updates are in
+  [OpenDJI's measurement note](https://github.com/LAP87/OpenDJI/pull/146).
 - **A/B slots** make this safe: "Updating" writes the inactive slot, reboots into it
   around the mid-point, verifies, and reports complete — jumping to 100% after the
   reboot. An interrupted/failed upload leaves the running slot intact; the only real

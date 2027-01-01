@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "duml.h"
 #include "proto.h"
 
 #define VID 0x2ca3
@@ -26,7 +27,7 @@ static libusb_context *ctx;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER, logmu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv;
 
-struct handle { int used, closing, refs, gone; uint32_t id; uint64_t client; libusb_device_handle *h; int iface; };
+struct handle { int used, closing, refs, gone; uint32_t id; uint64_t client; libusb_device_handle *h; int iface; struct duml out; };
 struct xfer { int used, done, busy; uint32_t id; uint64_t client; struct handle *h; struct libusb_transfer *t; int ret; };
 static struct handle hs[MAXH];
 static struct xfer xs[MAXX];
@@ -44,24 +45,21 @@ static void lg(const char *f, ...) {
   va_start(a, f); vfprintf(logf_, f, a); va_end(a); fputc('\n', logf_); fflush(logf_);
   pthread_mutex_unlock(&logmu);
 }
-static uint8_t crc8(const uint8_t *p, int n) {
-  uint8_t c = 0x77; while (n--) { c ^= *p++; for (int i = 0; i < 8; i++) c = c & 1 ? c >> 1 ^ 0x8c : c >> 1; } return c;
+struct seen { char s[1200]; int o, up; };
+static void header(void *a, const uint8_t *p) {
+  struct seen *k = a;
+  if (k->o < 1000) k->o += sprintf(k->s + k->o, " [%02x>%02x #%04x t%02x %02x/%02x l%d]", p[4], p[5], p[6] | p[7] << 8, p[8], p[9], p[10], duml_len(p));
+  if (duml_upgrade(p)) k->up = 1;
 }
-/* Logs the transfer and its DUML headers. Returns 1 if a frame is one of the known firmware upgrade commands
- * (set 0, 0x07 enter loader .. 0x0b reboot). Best effort: a header split over two writes isn't seen. */
-static int traffic(const char *dir, const uint8_t *p, int n) {
-  char s[1200]; int o = 0, up = 0;
-  for (int i = 0; i < n && i < 48; i++) o += sprintf(s + o, "%02x", p[i]);
-  if (n > 48) o += sprintf(s + o, "..");
-  for (int i = 0; i + 13 <= n;) {
-    int l = p[i + 1] | (p[i + 2] & 3) << 8;
-    if (p[i] != 0x55 || l < 13 || crc8(p + i, 3) != p[i + 3]) { i++; continue; }
-    if (o < 1000) o += sprintf(s + o, " [%02x>%02x #%04x t%02x %02x/%02x l%d]", p[i + 4], p[i + 5], p[i + 6] | p[i + 7] << 8, p[i + 8], p[i + 9], p[i + 10], l);
-    if (p[i + 9] == 0 && p[i + 10] >= 7 && p[i + 10] <= 0x0b) up = 1;
-    i += l;
-  }
-  lg("%s %d %s", dir, n, s);
-  return up;
+/* Logs the transfer and its DUML headers. Returns 1 if a frame is one of the known firmware upgrade commands.
+ * d: where the stream is between two frames, or NULL to look at this transfer alone. */
+static int traffic(const char *dir, struct duml *d, const uint8_t *p, int n) {
+  struct seen k = {0}; struct duml one = {0};
+  for (int i = 0; i < n && i < 48; i++) k.o += sprintf(k.s + k.o, "%02x", p[i]);
+  if (n > 48) k.o += sprintf(k.s + k.o, "..");
+  duml_feed(d ? d : &one, p, n, header, &k);
+  lg("%s %d %s", dir, n, k.s);
+  return k.up;
 }
 static int werr(int e) {
   switch (e) {
@@ -88,6 +86,7 @@ static void LIBUSB_CALL xdone(struct libusb_transfer *t) {
   struct xfer *x = t->user_data; pthread_mutex_lock(&mu);
   x->ret = t->status == LIBUSB_TRANSFER_COMPLETED ? t->actual_length
          : t->status == LIBUSB_TRANSFER_TIMED_OUT || t->status == LIBUSB_TRANSFER_CANCELLED ? -W_ETIMEDOUT : -W_EIO;
+  if (x->ret < 0) memset(&x->h->out, 0, sizeof x->h->out); /* the app starts again with a new frame */
   if (x->ret < 0) lg("!! OUT transfer ended with status %d after %d of %d bytes", t->status, t->actual_length, t->length);
   x->done = 1; pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mu);
 }
@@ -166,12 +165,13 @@ static int do_read(struct handle *h, uint8_t ep, uint8_t *b, int n, unsigned to)
     /* data that came before a timeout is data: dropping it would lose part of a reply */
     if (r && !got) { if (r != LIBUSB_ERROR_TIMEOUT && !(r == LIBUSB_ERROR_NO_DEVICE && h->gone++)) lg("!! IN %02x: %s", ep, libusb_error_name(r)); /* unplugged: once */ return werr(r); }
   }
-  traffic("IN ", b, got); return got;
+  traffic("IN ", NULL, b, got); return got;
 }
 static int do_submit(struct handle *h, uint8_t ep, const uint8_t *b, int n, uint64_t c) {
-  int blocked = traffic("OUT", b, n) && !allow_upgrade, r = 0;
+  pthread_mutex_lock(&mu); /* the frames are followed in the order the writes are submitted in */
+  int blocked = traffic("OUT", &h->out, b, n) && !allow_upgrade, r = 0;
   if (blocked) lg("!! BLOCKED a firmware upgrade command (start with --allow-upgrade to let it through)");
-  pthread_mutex_lock(&mu); struct xfer *x = NULL;
+  struct xfer *x = NULL;
   for (int i = 0; i < MAXX && !x; i++) if (!xs[i].used) x = &xs[i];
   if (!x) { pthread_mutex_unlock(&mu); return -W_ENOMEM; }
   *x = (struct xfer){.used = 1, .id = next_id++, .client = c, .h = h}; h->refs++;
@@ -181,7 +181,7 @@ static int do_submit(struct handle *h, uint8_t ep, const uint8_t *b, int n, uint
   } else {
     uint8_t *k = malloc(n ? n : 1); x->t = libusb_alloc_transfer(0);
     if (!k || !x->t) r = LIBUSB_ERROR_NO_MEM; else { memcpy(k, b, n); libusb_fill_bulk_transfer(x->t, h->h, ep, k, n, xdone, x, 0); r = libusb_submit_transfer(x->t); }
-    if (r) { lg("!! OUT submit: %s", libusb_error_name(r)); free(k); libusb_free_transfer(x->t); h->refs--; memset(x, 0, sizeof *x); pthread_mutex_unlock(&mu); return werr(r); }
+    if (r) { memset(&h->out, 0, sizeof h->out); lg("!! OUT submit: %s", libusb_error_name(r)); free(k); libusb_free_transfer(x->t); h->refs--; memset(x, 0, sizeof *x); pthread_mutex_unlock(&mu); return werr(r); }
   }
   x->used = 2; r = x->id; pthread_mutex_unlock(&mu); return r;
 }

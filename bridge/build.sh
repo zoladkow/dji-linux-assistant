@@ -12,6 +12,8 @@ set -e; cd "$(dirname "$0")"; mkdir -p out
 gcc -std=gnu11 -O2 -Wall -Wextra -Wno-missing-field-initializers -Wno-misleading-indentation \
     ${SAN:+-g -fsanitize=$SAN} -o "out/djibridged${SAN:+-$SAN}" djibridged.c \
     $(pkg-config --cflags --libs libusb-1.0) -lpthread
+gcc -std=gnu11 -O2 -Wall -Wextra ${SAN:+-g -fsanitize=$SAN} -o out/dumltest dumltest.c
+out/dumltest
 i686-w64-mingw32-gcc -std=gnu11 -O2 -Wall -Wextra -Wno-missing-field-initializers \
     -Wno-misleading-indentation -shared -static-libgcc -o out/libusb0_dji.dll shim.c shim.def -lws2_32 -luser32
 i686-w64-mingw32-gcc -std=gnu11 -O2 -Wall -static-libgcc -o out/shimtest.exe shimtest.c -luser32
