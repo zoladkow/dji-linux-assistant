@@ -20,6 +20,9 @@ bridge that makes the app actually see the device.
 </p>
 
 
+**Already downloaded it?** A bug fixed on 2027-01-01 could drop a piece of the firmware during
+an update. See the [changelog](CHANGELOG.md) for how to update.
+
 ## What it does
 
 DJI Assistant 2 is Windows/macOS-only. It talks to the goggles through a user-mode
